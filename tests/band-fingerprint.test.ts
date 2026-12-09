@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { durationBand } from "../src/review/band";
+import { durationBand, durationBandWarnings } from "../src/band";
 import { checkDeckFingerprint } from "../src/parse/fingerprint";
 
 describe("durationBand", () => {
@@ -15,6 +15,29 @@ describe("durationBand", () => {
     expect(durationBand(30)).toBeNull();
     expect(durationBand(5)).toBeNull();
     expect(durationBand(90)).toBeNull();
+  });
+});
+
+describe("durationBandWarnings", () => {
+  test("warns for a segment whose durationSec falls outside the band", () => {
+    expect(
+      durationBandWarnings([
+        { slide: 4, durationSec: 3.2 },
+        { slide: 9, durationSec: 96 },
+      ]),
+    ).toEqual([
+      "slide 4: durationSec 3.2s — under 5s — narration is likely too thin for the slide",
+      "slide 9: durationSec 96.0s — over 90s — narration is likely too long; consider trimming",
+    ]);
+  });
+
+  test("stays silent on healthy and on not-yet-measured segments", () => {
+    expect(
+      durationBandWarnings([
+        { slide: 1, durationSec: 30 },
+        { slide: 2 },
+      ]),
+    ).toEqual([]);
   });
 });
 

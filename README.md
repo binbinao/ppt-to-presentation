@@ -2,12 +2,15 @@
 
 把一份 PPT（.pptx）自动转换成带旁白的介绍视频的 superpowers 风格技能。
 
-## 流程（四步）
+## 流程（五步）
 
 1. **parse** — 解读 PPT：`bun run parse <deck.pptx>` → `build/outline.json` + `build/slides/slide-N.png`
 2. **draft** — agent 写演讲稿逐页匹配 → `build/script.json`；`bun run draft` 校验 schema + 页↔稿对齐
 3. **review** — 审稿门：agent 自审 + `bun run review`（退出码 0 才可渲染）
 4. **render** — `bun run render`：edge-tts 逐段旁白 → Remotion 渲染逐页 → ffmpeg 拼接 → `output/video.mp4`
+5. **qa** — `bun run qa`：成片客观检查 → `build/video-qa.md` + `build/qa-contact-sheet.jpg`
+
+前置：`bun run doctor` 检查外部依赖版本/可用性。
 
 ## 环境依赖
 
@@ -25,7 +28,7 @@ bun run draft build/script.json && bun run review build/script.json
 bun run render build/script.json
 ```
 
-技能入口：`.claude/skills/ppt-to-presentation/SKILL.md`
+技能入口：`SKILL.md`（仓库根目录为当前版；`.claude/skills/ppt-to-presentation/SKILL.md` 是注册副本，尚未同步）
 
 ## 已知环境注意事项
 
@@ -40,7 +43,7 @@ bun run render build/script.json
 ## 测试
 
 ```bash
-bun test   # 15 用例：schema(4) parse(4) align(4) tts(3)
+bun test   # 68 用例 9 套，明细见 AGENTS.md「Testing & QA」
 ```
 
 ## 结构
