@@ -97,14 +97,17 @@ bun run draft build/script.json
 
 退出码非 0：按输出问题清单修订后重跑，直到通过。
 
+告警（不阻断）：`durationSec` 已回填且落在 <5s / >90s 之外的段会打印 `[band] slide N: …`——渲染后重跑 draft 时据此回看该页旁白是太薄还是太长。
+
 ## 步骤 3 — review：文字稿 review 门
 
 ```bash
 bun run review build/script.json
 ```
 
-- **硬门**（exit 1 阻断）：schema、页↔稿对齐、空段、**段间衔接（每段段首须承接上一页，无承接词即拦截）**
+- **硬门**（exit 1 阻断）：schema、页↔稿对齐、空段、**段间衔接（每段段首须承接上一页，无承接词即拦截）**、**上轮审稿遗留问题（`build/review-notes.json` 中未 resolved 的 blocker/major）**
 - **文字稿 QA 报告** → `build/script-qa.md`：逐页统计字数/句数/最长无标点片段、多音字异读词清单、英文串、裸数字、超长句；并列出 **LLM 自审清单**
+- **告警**（不阻断）：`durationSec` 落在 <5s / >90s 之外的段（`[band] …`）；未 resolved 的 nit（`[note] …`）。硬门未通过时 `[note]` 也会照常打印
 
 你（agent）必须打开 `build/script-qa.md`，逐项完成自审并据此修订 `script.json`：
 
@@ -112,6 +115,22 @@ bun run review build/script.json
 2. **文字悦听**：数字/单位/缩写已口语化转写，无念不出的符号，长句已断句，多音字已改写或标记
 3. **内容符合性**：每段陈述在对应页 outline 有依据，无编造数值
 4. **一致性 / 音色匹配**：术语统一、音色符合 deck 底色；**段间衔接**：逐段确认开头承接上一页的结论/数字、结尾给下一页留了钩子（问句或「但…」）、章节切换处有过渡句（报告「## 段间衔接检查」节须为 0 缺口，且逐段通读逻辑真的接上）
+
+### 审稿问题落盘：`build/review-notes.json`
+
+自审发现的问题**必须写进 `build/review-notes.json`**，下一轮 `bun run review` 会重新读它——不写下来，跨轮次就会忘。文件是 JSON 数组，每条 `{slide, issue, severity, resolved?}`：
+
+```json
+[
+  { "slide": 3, "issue": "数字 37% 未口语化", "severity": "major" },
+  { "slide": 7, "issue": "这句可以更短", "severity": "nit", "resolved": true }
+]
+```
+
+- `severity`：`blocker` / `major` / `nit`（其它值、或文件不是合法 JSON，会作为一条编号问题进硬门并 exit 1，避免拼错 severity 后门被悄悄绕过）
+- **未 `resolved: true` 的 `blocker` / `major` 会进硬门**（exit 1）；未 resolved 的 `nit` 只打印 `[note]` 告警
+- 修订完某条后，把它标成 `"resolved": true`（或整条删掉）；文件不存在时本门直接放行
+- 上一轮遗留、本轮仍未解决的项，在下一轮保持未 resolved，**不要靠删文件过门**
 
 **此门未通过禁止进入步骤 4。** 修订后重跑 `draft` 和 `review`，直到报告里的风险信号降到可接受、且你能逐项确认自审清单。
 

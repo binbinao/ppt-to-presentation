@@ -1,7 +1,9 @@
 import { validateScript, validateOutline } from "../schema";
 import { checkAlignment } from "../draft/align";
 import { analyzeScript, type NarrationReport, LONG_CLAUSE_THRESHOLD } from "./narration";
-import { durationBand } from "./band";
+import { durationBandWarnings } from "../band";
+import { checkReviewNotes, parseReviewNotes, type ReviewNoteResult } from "./notes";
+import type { ReviewNote } from "../schema";
 import { checkDeckFingerprint } from "../parse/fingerprint";
 import { resolveVoice } from "../render/tts";
 import { checkTransitions, transitionProblems, type TransitionRow } from "./transitions";
@@ -133,19 +135,32 @@ async function main() {
   if (await fingerprintFile.exists()) {
     problems.push(...checkDeckFingerprint(outline.deck.fingerprint, (await fingerprintFile.text()).trim()));
   }
+  // Review notes: findings the agent recorded in an earlier round. Unresolved
+  // blocker/major notes block; an unreadable file blocks too (a silently
+  // ignored notes file would let the gate be bypassed by corrupting it).
+  // Nits are advisory and print either way, including on a failed gate.
+  const notesFile = Bun.file("build/review-notes.json");
+  let notes: ReviewNoteResult | null = null;
+  if (await notesFile.exists()) {
+    let parsed: { notes: ReviewNote[]; problems: string[] };
+    try {
+      parsed = parseReviewNotes(await notesFile.json());
+    } catch (e) {
+      parsed = { notes: [], problems: [`build/review-notes.json is not valid JSON — ${e instanceof Error ? e.message : e}`] };
+    }
+    notes = checkReviewNotes(parsed.notes);
+    problems.push(...parsed.problems, ...notes.problems);
+  }
   if (problems.length > 0) {
     console.error(`REVIEW FAILED — ${problems.length} problem(s):`);
     problems.forEach((p, i) => console.error(`${i + 1}. ${p}`));
+    for (const w of notes?.warnings ?? []) console.warn(`[note] ${w}`);
     process.exit(1);
   }
 
   // Duration band — advisory warnings (information-dense slides may exceed).
-  for (const seg of script.segments) {
-    if (seg.durationSec !== undefined) {
-      const band = durationBand(seg.durationSec);
-      if (band) console.warn(`[band] slide ${seg.slide}: durationSec ${seg.durationSec.toFixed(1)}s — ${band}`);
-    }
-  }
+  for (const w of durationBandWarnings(script.segments)) console.warn(`[band] ${w}`);
+  for (const w of notes?.warnings ?? []) console.warn(`[note] ${w}`);
 
   // QA REPORT — advisory, always written so the agent can act on it
   const report = await buildScriptQaReport(script, outline);

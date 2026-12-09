@@ -48,6 +48,19 @@ export const ScriptSchema = z
 export type Outline = z.infer<typeof OutlineSchema>;
 export type Script = z.infer<typeof ScriptSchema>;
 
+// Review notes (build/review-notes.json): the agent's self-review findings,
+// re-read by the next review run so a finding can't be forgotten between
+// rounds. Graded by severity so review can block on blocker/major and only
+// warn on nit.
+export const ReviewNoteSchema = z.object({
+  slide: z.number().int().positive(), // 1-based, aligned with PPT page numbers
+  issue: z.string().min(1),
+  severity: z.enum(["blocker", "major", "nit"]),
+  resolved: z.boolean().optional(),
+});
+
+export type ReviewNote = z.infer<typeof ReviewNoteSchema>;
+
 function formatIssues(error: z.ZodError): string {
   return error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
 }
