@@ -1,5 +1,6 @@
 import { describe, test, expect } from "bun:test";
-import { isReusableAudio, sanityCheckDuration } from "../src/render/tts";
+import { sanityCheckDuration } from "../src/render/tts";
+import { isReusableAudio } from "../src/render/plan";
 
 describe("isReusableAudio", () => {
   test("accepts a plausible existing audio file", () => {

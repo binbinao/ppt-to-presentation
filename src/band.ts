@@ -1,6 +1,7 @@
 // Duration band check: turns SKILL.md's "20–60s" guidance into a machine
 // checkable warning. Warning-level, not a hard gate — an information-dense
 // slide may legitimately need longer, and the orchestrating agent judges.
+// Only render can run it: durations come from TTS and live in build/plan.json.
 
 export function durationBand(durationSec: number): string | null {
   if (durationSec < 5) return `under 5s — narration is likely too thin for the slide`;
@@ -8,9 +9,8 @@ export function durationBand(durationSec: number): string | null {
   return null;
 }
 
-// Shared by draft and review (src/band.ts, not src/review/, so draft doesn't
-// reach upward into step 3): one warning line per segment whose durationSec is
-// already filled in (render backfills it) and falls outside the band.
+// One warning line per plan segment whose measured audio falls outside the
+// band. Called by render right after TTS.
 export function durationBandWarnings(
   segments: Array<{ slide: number; durationSec?: number }>,
 ): string[] {

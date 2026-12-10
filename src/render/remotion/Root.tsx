@@ -1,63 +1,82 @@
 import React from "react";
-import { z } from "zod";
-import { Composition, getInputProps } from "remotion";
-import { SlideComposition, FPS } from "./SlideComposition";
-import { validateOutline, validateScript, type Outline, type Script } from "../../schema";
+import { AbsoluteFill, Audio, Composition, Img, Sequence, getInputProps, staticFile } from "remotion";
+import { validatePlan, type Plan, type PlanSegment } from "../../schema";
+import { audioAssetPath, slideAssetPath } from "../assets";
 
-export const slidePropsSchema = z.object({
-  slide: z.number().int().positive(),
-});
-
-export type SlideIndexProps = z.infer<typeof slidePropsSchema>;
-
-// Input props injected via --props (see render CLI); read with getInputProps().
-export type RemotionProps = {
-  outline: Outline;
-  script: Script;
-  audio: Record<number, string>; // slide number -> audio path (field-driven, never array index)
+// One slide: static high-fidelity page image + narration audio + subtitle bar.
+// The plan is the composition's only input (--props=build/plan.json) and
+// already carries the frame timeline, so nothing here re-derives timing.
+const Slide: React.FC<{ segment: PlanSegment; subtitles: boolean }> = ({ segment, subtitles }) => {
+  return (
+    <AbsoluteFill>
+      <Audio src={staticFile(audioAssetPath(segment.audio))} />
+      <Img src={staticFile(slideAssetPath(segment.image))} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+      {/* An empty subtitle would still paint an empty bar; skip it. */}
+      {subtitles && segment.subtitle ? (
+        <div
+          style={{
+            position: "absolute",
+            bottom: 40,
+            left: 40,
+            right: 40,
+            background: "rgba(0,0,0,0.55)",
+            color: "white",
+            padding: "12px 20px",
+            borderRadius: 8,
+            fontSize: 26,
+          }}
+        >
+          {segment.subtitle}
+        </div>
+      ) : null}
+    </AbsoluteFill>
+  );
 };
 
-// One composition per segment; rendered individually then ffmpeg-concatenated.
-// Composition receives only its slide number and resolves everything from
-// inputProps — Remotion merges inputProps over defaultProps, so same-named
-// keys in defaultProps would be clobbered (see SlideComposition).
-// durationSec is required: the render CLI backfills it before invoking
-// Remotion; a missing value means script.json was hand-edited and must fail
-// loudly instead of silently truncating audio to 3s.
+// Whole deck in ONE composition: every page is a <Sequence> placed at its
+// startFrame, audio and picture encoded in the same pass. This is what makes
+// cross-page transitions possible at all — per-segment renders joined by
+// ffmpeg concat are separate mp4s with no overlapping frames.
+export const DeckComposition: React.FC<{ plan: Plan }> = ({ plan }) => {
+  return (
+    <AbsoluteFill style={{ backgroundColor: "black" }}>
+      {plan.segments.map((segment) => (
+        <Sequence
+          key={segment.slide}
+          name={`slide-${segment.slide}`}
+          from={segment.startFrame}
+          durationInFrames={segment.frames}
+        >
+          <Slide segment={segment} subtitles={plan.subtitles} />
+        </Sequence>
+      ))}
+    </AbsoluteFill>
+  );
+};
+
+// The plan IS the input props: `--props=build/plan.json` makes the file's
+// whole JSON object the input props (Remotion only treats the value as JSON
+// text when it doesn't name an existing file). defaultProps carries the same
+// plan under a `plan` key, which input props never define, so nothing is
+// clobbered by the merge. validatePlan re-checks the timeline invariants
+// inside the bundle: a hand-edited plan fails here rather than rendering a
+// silently wrong video.
 export const RemotionRoot: React.FC = () => {
-  const input = getInputProps<RemotionProps>();
-  const { outline, script } = input;
-  if (!outline || !script) {
-    throw new Error("render: missing input props (outline/script) — pass --props to remotion render");
+  const input = getInputProps<Record<string, unknown>>();
+  if (typeof input !== "object" || input === null || Object.keys(input).length === 0) {
+    throw new Error("render: missing input props — pass --props=build/plan.json to remotion render");
   }
-  validateOutline(outline);
-  validateScript(script);
-  for (const seg of script.segments) {
-    if (seg.durationSec === undefined) {
-      throw new Error(`render: slide ${seg.slide} missing durationSec — script.json must be backfilled by the render pipeline, not hand-edited`);
-    }
-  }
+  const plan = validatePlan(input);
 
   return (
-    <>
-      {script.segments.map((seg) => {
-        const slide = outline.slides.find((s) => s.slide === seg.slide);
-        if (!slide) throw new Error(`render: slide ${seg.slide} missing from outline`);
-        const durationSec = seg.durationSec!;
-        return (
-          <Composition
-            key={seg.slide}
-            id={`slide-${seg.slide}`}
-            schema={slidePropsSchema}
-            component={SlideComposition}
-            defaultProps={{ slide: seg.slide }}
-            durationInFrames={Math.ceil(durationSec * FPS)}
-            fps={FPS}
-            width={1920}
-            height={1080}
-          />
-        );
-      })}
-    </>
+    <Composition
+      id="deck"
+      component={DeckComposition}
+      defaultProps={{ plan }}
+      durationInFrames={plan.totalFrames}
+      fps={plan.fps}
+      width={1920}
+      height={1080}
+    />
   );
 };

@@ -1,17 +1,16 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { $ } from "bun";
-import { validateScript, validateOutline } from "../schema";
-import type { Script } from "../schema";
+import { validateOutline, validatePlan } from "../schema";
+import type { Outline, Plan, Script } from "../schema";
 import { selectVoice, type DeckPalette } from "./voice";
 import { sampleDeckPalette } from "./palette";
-
-// Voice is resolved per run from deck palette + env override (see voice.ts).
-export const VOICE = "zh-CN-YunyangNeural";
-
-// Standard per-slide audio file name (basename); shared with segments.ts.
-function SEGMENT_FILE_NAME(path: string): string {
-  return path.replace(/.*\//, "");
-}
+import {
+  AUDIO_DIR,
+  PLAN_PATH,
+  buildPlan,
+  isReusableSegment,
+  segmentKey,
+} from "./plan";
 
 export async function resolveVoice(deckTitle: string, sampleText?: string): Promise<{ voice: string; reason: string; palette?: DeckPalette }> {
   let palette: DeckPalette | undefined;
@@ -21,19 +20,6 @@ export async function resolveVoice(deckTitle: string, sampleText?: string): Prom
   } catch { /* no outline yet (e.g. unit context) — fall back to text cues */ }
   const r = selectVoice({ deckTitle, sampleText, envVoice: process.env.PPT2VID_VOICE, palette });
   return { voice: r.voice, reason: r.reason, palette: r.palette };
-}
-
-// Pure: given probed durations (segment order), return script with durationSec filled.
-export function computeSegmentPlan(script: Script, durationsSec: number[]): Script {
-  if (durationsSec.length !== script.segments.length) {
-    throw new Error(`duration probe count ${durationsSec.length} != segment count ${script.segments.length}`);
-  }
-  const segments = script.segments.map((seg, i) => {
-    const d = durationsSec[i]!;
-    if (d <= 0) throw new Error(`slide ${seg.slide}: probed audio duration must be positive, got ${d}`);
-    return { ...seg, durationSec: d };
-  });
-  return { ...script, segments };
 }
 
 export async function probeDurationSec(path: string): Promise<number> {
@@ -48,13 +34,6 @@ export async function probeDurationSec(path: string): Promise<number> {
 const CHARS_PER_SECOND = 4.5;
 // Below this char count the rate estimate is too noisy to sanity-check.
 const MIN_CHARS_FOR_CHECK = 20;
-
-// Resume gate: an existing mp3 is reusable only if it exists, is non-empty,
-// and ffprobe can read a positive duration. edge-tts WSS drops leave 0-byte
-// files that MUST be re-synthesized.
-export function isReusableAudio(f: { exists: boolean; sizeBytes: number; durationSec: number }): boolean {
-  return f.exists && f.sizeBytes > 0 && f.durationSec > 0;
-}
 
 // Post-synthesis completeness heuristic: a badly truncated stream still yields
 // a "valid" ffprobe duration, so cross-check against the narration length.
@@ -72,10 +51,10 @@ export function sanityCheckDuration(f: { narrationChars: number; durationSec: nu
 }
 
 // Synthesize narration audio per segment via edge-tts CLI, probing durations
-// and backfilling durationSec into script.json for Remotion frame math.
-// edge-tts uses a WSS stream that occasionally drops mid-transfer and leaves a
-// 0-byte file; retry each segment a few times and verify a playable duration
-// instead of letting one flaky connection abort the whole render.
+// and recording them in build/plan.json. edge-tts uses a WSS stream that
+// occasionally drops mid-transfer and leaves a 0-byte file; retry each segment
+// a few times and verify a playable duration instead of letting one flaky
+// connection abort the whole render.
 async function synthesizeSegment(voice: string, text: string, out: string): Promise<number> {
   const attempts = 4;
   let lastErr: unknown;
@@ -93,44 +72,101 @@ async function synthesizeSegment(voice: string, text: string, out: string): Prom
   throw new Error(`edge-tts failed for ${out} after ${attempts} attempts: ${lastErr instanceof Error ? lastErr.message : lastErr}`);
 }
 
-export async function synthesizeAll(scriptPath: string, audioDir: string): Promise<{ script: Script; audio: string[] }> {
-  const script: Script = validateScript(await Bun.file(scriptPath).json());
+// Keys recorded by the previous run, by slide. A missing or unparsable plan
+// yields no keys, so every segment is re-synthesized — the safe direction.
+async function loadRecordedKeys(planPath: string): Promise<Map<number, string>> {
+  try {
+    const plan = validatePlan(await Bun.file(planPath).json());
+    return new Map(plan.segments.map((s) => [s.slide, s.key]));
+  } catch {
+    return new Map();
+  }
+}
+
+// Write-then-rename: a crash mid-write must never leave a half-written plan
+// that no longer proves which narration produced the mp3s on disk.
+async function writePlanAtomically(planPath: string, plan: Plan): Promise<void> {
+  const tmp = `${planPath}.tmp`;
+  await writeFile(tmp, JSON.stringify(plan, null, 2) + "\n");
+  await rename(tmp, planPath);
+}
+
+export type SynthesizeOptions = {
+  script: Script;
+  outline: Outline;
+  planPath?: string;
+  audioDir?: string;
+  // Ignore recorded keys: re-synthesize every segment.
+  force?: boolean;
+  tailPadSec?: number;
+  subtitles?: boolean;
+};
+
+// Step 4a: TTS with resume. A segment is reused only when the previous plan
+// recorded this exact key (voice + narration) for its slide AND the mp3 on
+// disk is playable. The plan is rewritten after EVERY segment — a partial
+// plan is valid — so an interrupted run keeps the evidence needed to resume.
+// script.json is never written: durations live in the plan, and the script
+// stays the pure LLM artifact it was reviewed as.
+export async function synthesizeAll(opts: SynthesizeOptions): Promise<{ script: Script; plan: Plan }> {
+  const { script, outline } = opts;
+  const planPath = opts.planPath ?? PLAN_PATH;
+  const audioDir = opts.audioDir ?? AUDIO_DIR;
+  const force = opts.force ?? false;
   await mkdir(audioDir, { recursive: true });
 
   const { voice, reason } = await resolveVoice(script.deck.title, script.segments[0]?.narration ?? "");
   console.log(`[tts] voice=${voice} — ${reason}`);
 
-  const audio: string[] = [];
-  const durations: number[] = [];
-  for (const seg of script.segments) {
-    const out = `${audioDir}/segment-${seg.slide}.mp3`;
+  const recordedKeys = force ? new Map<number, string>() : await loadRecordedKeys(planPath);
+  const sorted = [...script.segments].sort((a, b) => a.slide - b.slide);
+  const durationsSec: number[] = [];
+  let plan: Plan | undefined;
 
-    // Idempotent resume: skip synthesis when a previous run already produced a
-    // playable file for the same narration position. Re-synthesized on --force
-    // (delete build/audio) since narration content isn't hashed here.
+  for (const seg of sorted) {
+    const out = `${audioDir}/segment-${seg.slide}.mp3`;
+    const key = segmentKey(voice, seg.narration);
+
+    // Idempotent resume: reuse only when the previous plan proves this mp3
+    // was synthesized from this narration with this voice.
     let reusable = false;
     const f = Bun.file(out);
     if (await f.exists()) {
       try {
         const d = await probeDurationSec(out);
-        reusable = isReusableAudio({ exists: true, sizeBytes: f.size, durationSec: d });
+        reusable = isReusableSegment({
+          recordedKey: recordedKeys.get(seg.slide),
+          key,
+          exists: true,
+          sizeBytes: f.size,
+          durationSec: d,
+        });
         if (reusable) {
-          audio.push(out);
-          durations.push(d);
-          console.log(`[tts] slide ${seg.slide}: reusing existing ${SEGMENT_FILE_NAME(out)} (${d.toFixed(1)}s)`);
-          continue;
+          durationsSec.push(d);
+          console.log(`[tts] slide ${seg.slide}: reusing existing ${out} (${d.toFixed(1)}s)`);
         }
       } catch { /* unplayable — fall through to re-synthesis */ }
     }
 
-    const d = await synthesizeSegment(voice, seg.narration, out);
-    const warning = sanityCheckDuration({ narrationChars: Array.from(seg.narration).length, durationSec: d });
-    if (warning) console.warn(`[tts] slide ${seg.slide}: ${warning}`);
-    audio.push(out);
-    durations.push(d);
+    if (!reusable) {
+      const d = await synthesizeSegment(voice, seg.narration, out);
+      const warning = sanityCheckDuration({ narrationChars: Array.from(seg.narration).length, durationSec: d });
+      if (warning) console.warn(`[tts] slide ${seg.slide}: ${warning}`);
+      durationsSec.push(d);
+    }
+
+    plan = buildPlan({
+      script,
+      outline,
+      voice,
+      durationsSec,
+      tailPadSec: opts.tailPadSec,
+      subtitles: opts.subtitles,
+      audioDir,
+    });
+    await writePlanAtomically(planPath, plan);
   }
 
-  const updated = computeSegmentPlan(script, durations);
-  await Bun.write(scriptPath, JSON.stringify(updated, null, 2));
-  return { script: updated, audio };
+  if (!plan) throw new Error("script has no segments — nothing to synthesize");
+  return { script, plan };
 }

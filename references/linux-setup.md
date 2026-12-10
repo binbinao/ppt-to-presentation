@@ -115,7 +115,7 @@ soffice(LibreOffice 24.8)、ffmpeg(7.0.2) 本机已有。
 
 `parse → draft → review → render` 四步全绿；审稿门负向测试（重复段+缺页）正确拦截并退出 1。
 产物 `output/video.mp4`：1.1MB / 24.9s / 1920×1080 / H.264+AAC，两段旁白音轨齐全，
-`durationSec` 自动回填（12.0s / 12.7s），抽帧确认两页 PPT 内容+字幕条正确切换。
+抽帧确认两页 PPT 内容+字幕条正确切换（逐段渲染时代的记录；单 Composition 架构的实测见 AGENTS.md「验证状态」）。
 
 工作流命令：
 ```bash
@@ -128,7 +128,7 @@ REMOTION_BROWSER="$CHROME" bun run render build/script.json   # → output/video
 
 ## >9 页真实 deck 的验证清单（2026-11-13，16 页中文 deck 全绿）
 
-- [ ] `bun test` **28/28**（原 15 + `qa-review.test.ts` 13：narration/voice/subtitle 纯函数）
+- [ ] `bun test` 全绿（用例数见 AGENTS.md「Testing & QA」）
 - [ ] `rm -rf build/slides && bun run parse <deck.pptx>` → 日志 `N slides, N images`（两个数必须相等）
 - [ ] outline 每个 `image` 路径都存在；`find build/slides -name '*.png' | wc -l` == N
 - [ ] 抽 4 帧（封面/章节页/内容页/附录）拼图核对页序，防字符串排序错乱
@@ -138,11 +138,10 @@ REMOTION_BROWSER="$CHROME" bun run render build/script.json   # → output/video
       agent 逐项确认自审清单（通顺性/悦听/内容符合性/音色匹配）
 - [ ] `resolveVoice()` 实测：`voice=zh-CN-YunyangNeural`、palette `#0f5ad4` cool+dark（技术 deck）
 - [ ] **步骤4 render**：`REMOTION_BROWSER="$CHROME" bun run render`：TTS 段数 == N、
-      每个 mp3 >0 字节（WSS 抖动自动重试）、`durationSec` 全部回填
-- [ ] ffprobe：分段 mp4 数 == N；Σ durationSec ≈ 成片时长（差 <1s 是容器封装余量）；
-      音视频双轨 duration 都覆盖全长
-- [ ] **步骤5 成片 QA**：`bun run qa` → `video-qa.md` 客观项 PASS（时长漂移<1.5s、
-      音轨差<1.5s、字幕 N/N 唯一、超28字0页、黑帧0）；用 vision 看 `qa-contact-sheet.jpg`
+      每个 mp3 >0 字节（WSS 抖动自动重试）、`build/plan.json` 段数 == N 且每页有 `key`/`frames`
+- [ ] ffprobe：成片视频帧数 == `plan.totalFrames`；音视频双轨 duration 都覆盖全长
+- [ ] **步骤5 成片 QA**：`bun run qa` → `video-qa.md` 客观项 PASS（时长漂移<0.1s、
+      音轨差<0.1s、字幕 N/N 唯一、超28字0页、黑帧0）；用 vision 看 `qa-contact-sheet.jpg`
       逐页目视；有条件试听多音字/数字/英文专名读音
-- [ ] 本机参考值：16 页中文约 2900 字 → 成片 ~10min / 36MB / 1920×1080 / 30fps H.264+AAC；
-      16 段 TTS + 16 段 Remotion 渲染约 5 分钟（后台跑 + 完成通知更省心）
+- [ ] 本机参考值（逐段渲染时代，16 页中文约 2900 字）：成片 ~10min / 36MB / 1920×1080 / 30fps H.264+AAC；
+      单 Composition 架构下为 1 次 bundle + 整片渲染，耗时待重测

@@ -1,7 +1,6 @@
 import { validateScript, validateOutline } from "../schema";
 import { checkAlignment } from "../draft/align";
 import { analyzeScript, type NarrationReport, LONG_CLAUSE_THRESHOLD } from "./narration";
-import { durationBandWarnings } from "../band";
 import { checkReviewNotes, parseReviewNotes, type ReviewNoteResult } from "./notes";
 import type { ReviewNote } from "../schema";
 import { checkDeckFingerprint } from "../parse/fingerprint";
@@ -158,8 +157,6 @@ async function main() {
     process.exit(1);
   }
 
-  // Duration band — advisory warnings (information-dense slides may exceed).
-  for (const w of durationBandWarnings(script.segments)) console.warn(`[band] ${w}`);
   for (const w of notes?.warnings ?? []) console.warn(`[note] ${w}`);
 
   // QA REPORT — advisory, always written so the agent can act on it

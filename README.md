@@ -7,7 +7,7 @@
 1. **parse** — 解读 PPT：`bun run parse <deck.pptx>` → `build/outline.json` + `build/slides/slide-N.png`
 2. **draft** — agent 写演讲稿逐页匹配 → `build/script.json`；`bun run draft` 校验 schema + 页↔稿对齐
 3. **review** — 审稿门：agent 自审 + `bun run review`（退出码 0 才可渲染）
-4. **render** — `bun run render`：edge-tts 逐段旁白 → Remotion 渲染逐页 → ffmpeg 拼接 → `output/video.mp4`
+4. **render** — `bun run render`：edge-tts 逐段旁白（按 key 续跑）→ `build/plan.json` → Remotion 单 Composition 一次渲染 → `output/video.mp4`
 5. **qa** — `bun run qa`：成片客观检查 → `build/video-qa.md` + `build/qa-contact-sheet.jpg`
 
 前置：`bun run doctor` 检查外部依赖版本/可用性。
@@ -25,8 +25,11 @@ bun install
 bun run parse deck.pptx
 # 编辑 build/script.json（每页一段 narration，slide 字段对齐页码）
 bun run draft build/script.json && bun run review build/script.json
-bun run render build/script.json
+bun run render build/script.json            # 加 --force 则忽略缓存全部重合成 TTS
+bun run qa
 ```
+
+环境开关：`PPT2VID_SUBTITLES=0`（不烧字幕）、`PPT2VID_VOICE`（覆盖音色）、`PPT2VID_TAIL_PAD`（页间停顿秒数，默认 0.4）、`REMOTION_BROWSER`（Chrome 路径）。
 
 技能入口：`SKILL.md`（仓库根目录为当前版；`.claude/skills/ppt-to-presentation/SKILL.md` 是注册副本，尚未同步）
 
@@ -35,15 +38,16 @@ bun run render build/script.json
 - **Remotion 必须用 rspack bundler**（CLI 已内置 `--rspack`）：本机 webpack 编译会挂起（progress 卡 ~6%），rspack 2 秒完成。Node ≥20.19 即可满足 rspack 要求。
 - **不要创建 `remotion.config.ts`**：Remotion CLI 启动时经 esbuild JS API 加载它，本机 esbuild 服务进程会挂起（已删除，改用 CLI flag）。
 - 渲染前自动把 `build/slides`、`build/audio` 同步到 `public/`（Remotion staticFile 的基准目录）。
-- composition 只接收 `segmentIndex`，数据经 `getInputProps()` 解析——Remotion 会把 inputProps 与 defaultProps 同名合并，直接传 `audio` 字符串会被整个数组覆盖。
-- ffmpeg concat 已加 `-y`（quiet 模式下覆盖询问会静默失败）。
+- `--props=build/plan.json`：plan 文件的**整个 JSON 对象**就是 Remotion 的 input props（CLI 对存在的文件按 JSON 读，不是 `{plan: …}`）。
+- 传给 `bunx remotion` 的 flags 在 ``Bun.$`…` `` 里必须是**字符串数组**；`.join(" ")` 的字符串会作为一个 argv 整体传过去，flag 全部失效且不报错。
 - 渲染入口是 `src/render/remotion/index.ts`（调用 `registerRoot`），不是 `Root.tsx`。
+- 本机 ffmpeg 未带 `drawtext` 滤镜（编译时缺 freetype/fontconfig），`bun run qa` 的拼图 `build/qa-contact-sheet.jpg` 会生成失败；报告与抽帧不受影响。
 - Bun `.quiet()` 的 stdout 在部分版本返回 Buffer 而非 string，`tts.ts` 已做双形态兼容。
 
 ## 测试
 
 ```bash
-bun test   # 68 用例 9 套，明细见 AGENTS.md「Testing & QA」
+bun test   # 114 用例 11 套，明细见 AGENTS.md「Testing & QA」
 ```
 
 ## 结构
