@@ -6,7 +6,7 @@
 
 | # | 决策点 | 结论 |
 |---|---|---|
-| 1 | 渲染架构 | 短期 C（逐段渲染 + `remotion bundle` 缓存止血）→ --auto 前演进为 A（单 Composition + `<Sequence>` 整片渲染，消除 N 次 bundle/Chrome 冷启动，A/V 帧级对齐，为跨页转场留路） |
+| 1 | 渲染架构 | ~~短期 C（逐段渲染 + `remotion bundle` 缓存止血）~~ → **已迁移到 A**（单 Composition + `<Sequence>` 整片渲染，消除 N 次 bundle/Chrome 冷启动，A/V 帧级对齐，为跨页转场留路）。见 `docs/adr/0001-single-composition-render.md` |
 | 2 | 多语言/音色 | B — voice 配置化：schema 加 optional `voice`（draft 由 LLM 按 PPT 语言选定）、`TTS_VOICE` env 覆盖默认、SKILL 写映射表（中文 → zh-CN-XiaoxiaoNeural，英文 → en-US-EmmaMultilingualNeural）；非中文 deck 且无适配音色时停下询问用户 |
 | 3 | 字幕条 | 显示 narration（听障/静音场景价值；标题已烙在页图里，title 覆盖冗余）；长文 2–3 行 clamp |
 | 4 | 乱序 segments | 脚本静默排序：render 侧按 slide 升序稳定排序后再 TTS/渲染/拼接；SKILL 声明"顺序由脚本归一"；checkAlignment 加顺序 warning（不阻断） |
@@ -26,11 +26,13 @@
 
 ## ② Render 层对齐恢复字段驱动
 
-- [ ] `audio` props 改 `Record<slide, path>` 按表查询，废除下标对齐（SlideComposition 注释与实现一致）
-- [ ] render 入口对 segments 按 slide 升序稳定排序（TTS/渲染/concat 全部基于排序后顺序）
-- [ ] render 开头调 `checkAlignment`（纯函数，防绕过 review 直渲）
+> 多数条目已被单 Composition 迁移取代（`docs/adr/0001-single-composition-render.md`）：`SlideComposition.tsx` 已删除，时长归 `build/plan.json`，段定位改由 plan 的 `slide`/`startFrame` 字段驱动。以下按"现状"标注。
+
+- [x] ~~`audio` props 改 `Record<slide, path>` 按表查询，废除下标对齐~~ — 旧 props 随 `SlideComposition.tsx` 删除；现在 plan 每段自带 `audio`/`image` 路径
+- [x] render 入口对 segments 按 slide 升序稳定排序（`sortSegmentsBySlide`，TTS 基于排序后顺序）
+- [x] render 开头调 `checkAlignment`（纯函数，防绕过 review 直渲）；本次另加 deck 指纹门
 - [ ] `checkAlignment` 加乱序 warning
-- [ ] Root.tsx 去掉 `durationSec ?? 3` 兜底——缺失直接抛错（render 刚回填过，缺失=被改坏）
+- [x] ~~Root.tsx 去掉 `durationSec ?? 3` 兜底~~ — `durationSec` 已从 Script schema 移除，plan 里是必填正数，缺失由 `validatePlan` 拦下
 
 ## ③ TTS 健壮性
 
@@ -67,12 +69,12 @@
 
 ## ⑥ --auto 前置（结构性）
 
-- [ ] render 断点续跑：阶段产物跳过（TTS 按 narration 内容哈希判失效；segment mp4 存在跳过）+ `--force`；`synthesizeAll` 不再回写 script.json（duration 移入 render 侧 build/plan.json，script 回归纯 LLM 产物）
-- [ ] 审稿落盘：`build/review-notes.json`（`{slide, issue, severity, resolved?}`），review CLI 校验上轮未 resolved 项；draft CLI 加时长 band check（<5s / >90s 告警）
-- [ ] `bun run doctor`：版本/可用性检查（soffice/pdftoppm/edge-tts/ffmpeg/Chrome/Node），parse 前置调用
-- [ ] 渲染架构转决策 1-A：单 Composition + `<Sequence>` + 音频帧级 pad（`tailPadSec` 0.4s，消除 21–33ms/段的取整误差与 AAC priming 漂移）
-- [ ] deck 指纹：pptx sha256 短哈希写入 outline.deck，review/render 校验（防 PPT 改内容页数不变导致旧稿配新图）
-- [ ] 测试补齐：render 三段纯逻辑（syncPublicAssets 路径映射、segments.txt 构造、assetPath 剥离）+ checkAlignment 乱序行为断言
+- [x] render 断点续跑：TTS 按 `key = sha256([voice, narration])` 判失效（记录在 `build/plan.json`，每段原子重写）+ `--force`；`synthesizeAll` 不再回写 script.json（duration 移入 `build/plan.json`，script 回归纯 LLM 产物）。**修正**：原计划的"segment mp4 存在跳过"随单 Composition 迁移作废——整片一次渲染，续跑退到 TTS 层
+- [x] 审稿落盘：`build/review-notes.json`（`{slide, issue, severity, resolved?}`），review CLI 校验上轮未 resolved 项。**修正**：时长 band check 改到 render（合成后有真实时长才评估），draft 不再告警；写侧仍由 agent 手写，无代码生成
+- [x] `bun run doctor`：版本/可用性检查（soffice/pdftoppm/edge-tts/ffmpeg/Chrome/Node），parse 前置调用
+- [x] 渲染架构转决策 1-A：单 Composition + `<Sequence>` + 页间停顿 `tailPadSec` 0.4s。**修正理由**：单 Composition 下每页起点是整帧、AAC 只编码一次，21–33ms 取整误差与 AAC priming 漂移本身消失（实测漂移 0.01s）；0.4s pad 降格为编辑性页间停顿。见 `docs/adr/0001-single-composition-render.md`
+- [x] deck 指纹：pptx sha256 短哈希写入 outline.deck，review/render 校验（防 PPT 改内容页数不变导致旧稿配新图）
+- [x] 测试补齐：素材路径映射与 assetPath 剥离（`tests/assets.test.ts`）、checkAlignment 乱序行为断言（`tests/align.test.ts`）。`segments.txt` 构造随旧逐段路径删除，无需测试
 - [ ] schema.ts 注释：方案 B（动画重绘）需 major 升级；单 Composition 迁移是转场需求的结构转折点
 
 ## 设计确认项（确认前不动）

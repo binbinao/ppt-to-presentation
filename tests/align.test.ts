@@ -17,6 +17,11 @@ describe("checkAlignment", () => {
     expect(checkAlignment(outline, script([1, 2, 3]))).toEqual([]);
   });
 
+  test("passes for complete coverage in any array order", () => {
+    // Alignment is by the slide field, never by array position.
+    expect(checkAlignment(outline, script([3, 1, 2]))).toEqual([]);
+  });
+
   test("flags missing slide", () => {
     const problems = checkAlignment(outline, script([1, 2]));
     expect(problems.some((p) => /slide 3/.test(p))).toBe(true);

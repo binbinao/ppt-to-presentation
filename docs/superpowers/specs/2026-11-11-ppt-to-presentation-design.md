@@ -117,5 +117,5 @@ src/
 ## 架构转折点备忘（2026-11-17 评审后补充）
 
 - **方案 B（动画重绘）需要 schema major 升级**：当前 outline 只抽 `<a:t>` 文本，shape/位置/时序信息全丢；在 slide 对象上顺手加半吊子字段会弱化契约。
-- **单 Composition 迁移是转场需求的结构前提**：逐段渲染 + ffmpeg concat 决定了跨页转场在物理上不可能（段落是独立 mp4、无重叠帧）。若转场/动画成为需求，render 的"N 个 composition 拼接"要改成"单 composition 内 `<Sequence>` 编排"。评审决策：短期保留逐段渲染（断点续跑/单页重渲），--auto 化之前再迁移。
+- **单 Composition 迁移是转场需求的结构前提**：逐段渲染 + ffmpeg concat 决定了跨页转场在物理上不可能（段落是独立 mp4、无重叠帧）。若转场/动画成为需求，render 的"N 个 composition 拼接"要改成"单 composition 内 `<Sequence>` 编排"。~~评审决策：短期保留逐段渲染（断点续跑/单页重渲），--auto 化之前再迁移。~~ **已于 2026-12-10 迁移**，早于 --auto：单页重渲随之放弃，续跑退到 TTS 层。见 `docs/adr/0001-single-composition-render.md`。
 - **--auto 硬前置**（评审确认）：断点续跑、审稿循环上限、审稿独立性（PPT 正文是不可信输入，可注入指令操纵写稿）、doctor。断点续跑与审稿落盘已于 2026-11-17 偿还。

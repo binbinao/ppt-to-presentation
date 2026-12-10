@@ -97,7 +97,7 @@ bun run draft build/script.json
 
 退出码非 0：按输出问题清单修订后重跑，直到通过。
 
-告警（不阻断）：`durationSec` 已回填且落在 <5s / >90s 之外的段会打印 `[band] slide N: …`——渲染后重跑 draft 时据此回看该页旁白是太薄还是太长。
+时长 band 告警（`<5s` / `>90s`）现在只在 render 合成完 TTS 后打印（`[band] slide N: …`），draft 阶段不评估——没有真实音频时长之前不做估算。
 
 ## 步骤 3 — review：文字稿 review 门
 
@@ -107,7 +107,7 @@ bun run review build/script.json
 
 - **硬门**（exit 1 阻断）：schema、页↔稿对齐、空段、**段间衔接（每段段首须承接上一页，无承接词即拦截）**、**上轮审稿遗留问题（`build/review-notes.json` 中未 resolved 的 blocker/major）**
 - **文字稿 QA 报告** → `build/script-qa.md`：逐页统计字数/句数/最长无标点片段、多音字异读词清单、英文串、裸数字、超长句；并列出 **LLM 自审清单**
-- **告警**（不阻断）：`durationSec` 落在 <5s / >90s 之外的段（`[band] …`）；未 resolved 的 nit（`[note] …`）。硬门未通过时 `[note]` 也会照常打印
+- **告警**（不阻断）：未 resolved 的 nit（`[note] …`）。硬门未通过时 `[note]` 也会照常打印
 
 你（agent）必须打开 `build/script-qa.md`，逐项完成自审并据此修订 `script.json`：
 
@@ -142,12 +142,20 @@ bun run review build/script.json
 PPT2VID_SUBTITLES=0 REMOTION_BROWSER="<chrome-headless-shell 路径>" bun run render build/script.json
 ```
 
-脚本自动：按选定音色逐段 edge-tts 合成（单段失败自动重试 4 次并校验时长）、ffprobe 回填 `durationSec`、Remotion 按页渲染、ffmpeg 拼接 → `output/video.mp4`。
+脚本自动：按选定音色逐段 edge-tts 合成（单段失败自动重试 4 次并校验时长）→ 每合成一段就原子重写 `build/plan.json`（记录每页的 key、音频/页图路径、帧时间轴）→ 同步素材到 `public/` → Remotion 单 Composition（`deck`）一次渲染整片 → `output/video.mp4`。
+
+render 入口会重跑两道硬门，防止绕过 review 直渲：页↔稿对齐、deck 指纹（`build/deck-fingerprint.txt` 与 `outline.deck.fingerprint` 不符即停——PPT 换过就必须重跑 parse + draft）。
+
+**render 不回写 `build/script.json`**——时长只存在于 `build/plan.json`；`script.json` 是纯 LLM 产物，改完稿子重跑 render 即可。
+
+**断点续跑在 TTS 层**：每页 `key = sha256([voice, narration])`。`plan.json` 里同页 key 相同且 mp3 可播放就复用，否则重合成；所以改了某页旁白或换了音色，只会重合成那一页。中断后重跑也只补没合成的页。`--force` 忽略缓存全部重合成。画面改动（页图、字幕、页间停顿）要整片重渲——没有单页重渲。
+
+**页间停顿**：每页音频结束后留 `PPT2VID_TAIL_PAD` 秒（默认 0.4）静音再翻页，最后一页同样留。
 
 字幕条取自**该页旁白首句**（截断到 26 字），而非 `slide.title`——企业模板常把「腾讯集团」放在每页第一个形状里，当字幕会 16 页全一样。
 
-**不烧字幕**（用户偏好，本 skill 的标准命令都要带此开关）：PPT 生成的介绍视频画面应为干净页图，不要字幕条。渲染与 QA 都读 `PPT2VID_SUBTITLES`：
-- `PPT2VID_SUBTITLES=0` → 不烧字幕，`qa` 跳过字幕唯一性/长度检查并在报告注明"已按用户要求关闭"。**本 skill 的 render 与 qa 一律带 `PPT2VID_SUBTITLES=0`**，这是默认交付形态。
+**不烧字幕**（用户偏好，本 skill 的标准命令都要带此开关）：PPT 生成的介绍视频画面应为干净页图，不要字幕条。开关在 render 时读一次并记进 `plan.json`，qa 查的是成片实际带没带字幕：
+- `PPT2VID_SUBTITLES=0` → 不烧字幕，`qa` 跳过字幕唯一性/长度检查并在报告注明"已按用户要求关闭"。**本 skill 的 render 一律带 `PPT2VID_SUBTITLES=0`**，这是默认交付形态。
 - 代码层 `!== "0"` 才开字幕：这意味着**不传该开关会烧字幕**。所以务必显式传 `PPT2VID_SUBTITLES=0`；仅当**用户明确要求**要字幕时，才省略它（或传 `PPT2VID_SUBTITLES=1`）打开字幕条。
 
 ```bash
@@ -157,11 +165,17 @@ PPT2VID_SUBTITLES=0 bun run render build/script.json   # 干净页图，无字�
 ## 步骤 5 — qa：成片 review
 
 ```bash
-PPT2VID_SUBTITLES=0 bun run qa
+bun run qa
 ```
 
+qa 读 `build/plan.json` + `build/script.json` + `build/outline.json` + `output/video.mp4`，先过硬门再抽帧：
+
+- **硬门**（exit 1）：`plan.json` 缺失或段数不全（尚未 render / render 中断）；`scriptHash` 或 deck 指纹与当前稿不符（**成片已过期**——改了稿或换了 PPT 必须重跑 render）
+- **客观检查**（写进报告，**不改退出码**）：音画时长漂移或音轨覆盖差超过 **0.1s**、缺音轨、抽帧失败、黑帧、字幕重复/超长、拼图失败。退出码为 0 不等于通过——你必须读 `build/video-qa.md` 的「结论」节
+- 报告阈值与抽帧时间轴都来自 plan 的帧时间轴（`startFrame / fps`），不再累加 `script.json` 的时长
+
 产出：
-- `build/video-qa.md` — **音画同步**（成片时长 vs 分段合计漂移、音轨覆盖、逐页抽帧成功数）+ **观览合适性**（黑屏检测、逐页时间轴；若开了字幕再加字幕唯一性/长度，默认关闭时不查字幕）
+- `build/video-qa.md` — **音画同步**（成片时长 vs plan 时间轴漂移、音轨覆盖、逐页抽帧成功数）+ **观览合适性**（黑屏检测、逐页时间轴；若开了字幕再加字幕唯一性/长度，默认关闭时不查字幕）
 - `build/qa-contact-sheet.jpg` — 每页中点抽帧的 4×N 拼图，作为目视证据
 
 你（agent）必须：
@@ -187,12 +201,13 @@ PPT2VID_SUBTITLES=0 bun run qa
 
 - **draft/review 非 0**：按问题清单修订重跑；同一问题连续 2 轮仍不过 → 停止盲试，向用户报告分歧点与修订思路。
 - **parse 非 0**：先分类——路径/usage 错误 → 确认文件存在；pptx 损坏或加密 → 告知用户换文件；soffice/pdftoppm 报错信息不足时手动重跑 `soffice --headless --convert-to pdf --outdir build/slides <deck>` 看完整输出。
-- **render 非 0**：edge-tts 失败多为网络抖动 → 直接重跑（幂等：已有有效音频自动跳过，仅失败段重合成）；Remotion/Chrome 报错 → 对照 README"已知环境注意事项"；仍失败 → 附完整命令输出报告用户。
-- **每步产物可独立重跑**：TTS 会跳过已有效的 `segment-N.mp3`，重跑只补失败段；改了 PPT 必须重跑 parse + draft（页图会变）。
+- **render 非 0**：edge-tts 失败多为网络抖动 → 直接重跑（幂等：plan 里 key 相同且音频有效的页自动跳过，只重合成失败段）；Remotion/Chrome 报错 → 对照 README"已知环境注意事项"；仍失败 → 附完整命令输出报告用户。
+- **qa 报"成片已过期"**：`script.json` 在 render 之后被改过（或 PPT 换了）→ 重跑 render（只会重合成改过的那几页），再跑 qa。
+- **每步产物可独立重跑**：TTS 按 key 跳过已有效的 `segment-N.mp3`，重跑只补失败段；改了 PPT 必须重跑 parse + draft + render（页图会变）。
 
 ## 关键约束
 
 - `segments[].slide` 必须覆盖 1..slideCount，无重复、无缺页——`draft`/`review` 强制校验
-- `durationSec` 由 render 自动回填，写稿时不要手填
+- 时长不在 `script.json` 里：写稿时不要填 `durationSec`，它只由 render 写进 `build/plan.json`
 - 中间产物在 `build/`，最终视频在 `output/`；每步可独立重跑
 - 字幕内容来自 narration，改字幕=改讲稿首句；**默认 `PPT2VID_SUBTITLES=0` 不烧字幕、QA 不查字幕**，只有用户明确要字幕才打开
