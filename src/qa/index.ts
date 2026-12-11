@@ -3,6 +3,7 @@ import { $ } from "bun";
 import { validateScript, validateOutline, validatePlan } from "../schema";
 import { scriptHash } from "../render/plan";
 import { AV_TOLERANCE_SEC, avProblems, segmentWindows, stalenessProblems } from "./timeline";
+import { contactSheetFilter } from "./contact-sheet";
 
 // Post-render QA (spec step 5): A/V sync + viewing suitability.
 // Produces build/video-qa.md (report) and build/qa-contact-sheet.jpg (visual
@@ -120,29 +121,9 @@ async function main() {
 
   // Contact sheet: tile all frames into one image for the agent to eyeball.
   // Use Bun.spawn with an explicit argv array — a single string with embedded
-  // spaces would be passed to ffmpeg as one malformed argument.
-  const n = rows.length;
-  const cols = 4;
-  const rowsN = Math.ceil(n / cols);
-  const fc: string[] = [];
-  for (let i = 0; i < n; i++) fc.push(`[${i}:v]scale=480:270,drawtext=text='p${rows[i]!.slide}':x=8:y=8:fontsize=22:fontcolor=yellow:box=1:boxcolor=black@0.6[v${i}]`);
-  const pads: string[] = [];
-  for (let rr = 0; rr < rowsN; rr++) {
-    const parts: string[] = [];
-    for (let cc = 0; cc < cols; cc++) {
-      const idx = rr * cols + cc;
-      if (idx < n) parts.push(`[v${idx}]`);
-      else {
-        // Blank filler (a filter label can't be consumed twice).
-        const bid = `b${rr}_${cc}`;
-        fc.push(`color=c=black:s=480x270:d=1[${bid}]`);
-        parts.push(`[${bid}]`);
-      }
-    }
-    pads.push(`${parts.join("")}hstack=inputs=${cols}[r${rr}]`);
-  }
-  const vstack = pads.map((_, i) => `[r${i}]`).join("") + `vstack=inputs=${rowsN}[out]`;
-  const filter = [...fc, ...pads, vstack].join(";");
+  // spaces would be passed to ffmpeg as one malformed argument. The graph
+  // itself (drawbox labels, no drawtext) lives in ./contact-sheet.
+  const filter = contactSheetFilter(rows.map((r) => r.slide));
   const argv = ["ffmpeg", "-y", ...rows.flatMap((r) => ["-i", r.frame]), "-filter_complex", filter, "-map", "[out]", "-frames:v", "1", "-update", "1", "build/qa-contact-sheet.jpg", "-loglevel", "error"];
   const proc = Bun.spawn(argv, { stdout: "ignore", stderr: "pipe" });
   await proc.exited;

@@ -44,7 +44,7 @@ flowchart LR
 
 ```
 SKILL.md                                   # 技能入口（当前版）：编排、写作要求、审稿门
-.claude/skills/ppt-to-presentation/SKILL.md # 技能注册副本——截至 2026-11-21 落后于根目录版
+.claude/skills/ppt-to-presentation/     # 技能注册副本：SKILL.md + references/（两份），2026-12-11 起与根目录逐字一致（改根版要同步）
 src/
 ├── schema.ts        # Zod schema：Outline/Script/Plan/ReviewNote + validateOutline/validateScript/validatePlan
 ├── band.ts          # durationBand/durationBandWarnings：<5s / >90s 告警（只有 render 消费）
@@ -74,10 +74,11 @@ src/
 │   └── index.ts     # CLI：bun run render [--force] → output/video.mp4
 └── qa/
     ├── timeline.ts  # 纯函数：AV_TOLERANCE_SEC、segmentWindows、avProblems、stalenessProblems
+    ├── contact-sheet.ts # 纯函数：拼图滤镜图 contactSheetFilter（drawbox 画页码，不用 drawtext）
     └── index.ts     # CLI：bun run qa → build/video-qa.md + build/qa-contact-sheet.jpg
-tests/               # bun test：11 套 114 用例（见 Testing & QA）
+tests/               # bun test：12 套 124 用例（见 Testing & QA）
 fixtures/            # sample.pptx（make-fixture.ts 生成）
-references/          # linux-setup.md
+references/          # qa-and-voice.md（QA 判据/音色规则/踩坑）、linux-setup.md
 docs/adr/            # 0001-single-composition-render.md
 ```
 
@@ -91,7 +92,7 @@ bun run draft build/script.json   # 步骤2：schema+对齐校验（退出码非
 bun run review build/script.json  # 步骤3：审稿门（退出码0才可渲染）
 bun run render build/script.json  # 步骤4：TTS（按 key 续跑）+ Remotion 一次渲染 → output/video.mp4（--force 全部重合成）
 bun run qa                   # 步骤5：成片 QA → build/video-qa.md + 拼图
-bun test                     # 全量测试（114 用例）
+bun test                     # 全量测试（124 用例）
 bunx tsc --noEmit            # 类型检查（无 npm script，直接跑 tsc）
 bunx remotion studio src/render/remotion/index.ts --props=build/plan.json   # 可视化预览（本机须加 --rspack）
 ```
@@ -124,6 +125,7 @@ bunx remotion studio src/render/remotion/index.ts --props=build/plan.json   # �
 | `src/render/remotion/Root.tsx` | 单 Composition `deck` + 每页 `<Sequence>`（改页效在此） |
 | `src/qa/index.ts` | 成片 QA（过期硬门/音画同步/抽帧拼图） |
 | `src/qa/timeline.ts` | QA 纯函数：plan 帧时间轴、音画超差、过期判定 |
+| `src/qa/contact-sheet.ts` | 拼图滤镜图（drawbox 画页码标签，不依赖 `drawtext`） |
 | `src/doctor.ts` | 外部依赖检查 |
 | `docs/adr/0001-single-composition-render.md` | 为什么从逐段渲染 + ffmpeg concat 改为单 Composition |
 | `docs/superpowers/specs/2026-11-11-ppt-to-presentation-design.md` | 设计 spec |
@@ -138,16 +140,16 @@ bunx remotion studio src/render/remotion/index.ts --props=build/plan.json   # �
 
 ## Testing & QA
 
-- `bun test`，114 用例 11 套：schema（11）、parse/extractSlides（9）、align 不变式（5）、素材路径映射（4）、plan 纯函数（27）、tts 复用与时长 sanity（8）、render 排序（2）、时长 band + deck 指纹（8）、审稿问题落盘（8）、qa 时间轴/音画/过期（13）、文字稿 QA（多音字/音色/字幕/段间衔接，19）。
+- `bun test`，124 用例 12 套：schema（11）、parse/extractSlides（9）、align 不变式（5）、素材路径映射（4）、plan 纯函数（27）、tts 复用与时长 sanity（8）、render 排序（2）、时长 band + deck 指纹（8）、审稿问题落盘（8）、qa 时间轴/音画/过期（13）、拼图滤镜图（10）、文字稿 QA（多音字/音色/字幕/段间衔接，19）。
 - 测试只用纯函数与 fixture pptx；外部 CLI 路径（soffice/pdftoppm/edge-tts/ffmpeg/Remotion）与 CLI 退出码由端到端冒烟覆盖，不做单测 mock。
 - 审稿门退出码语义：`review` 非 0 = 不通过，是 render 的前置条件。
 
 ## 验证状态
 
-- 单测：`bun test` 114/114 通过；`bunx tsc --noEmit` 无错误。
+- 单测：`bun test` 124/124 通过；`bunx tsc --noEmit` 无错误。
 - **端到端全链路 ✅**（2026-12-10 实测，单 Composition 架构）：`build/` 的 2 页样例 → render（TTS 两段复用 → 一次 Remotion 渲染）→ `output/video.mp4`（1484 帧 / 49.47s，1920×1080 h264+aac）；`bun run qa` 漂移 0.01s、音轨差 0.00s、字幕 2/2 唯一、黑帧 0（0.1s 容差成立）；抽帧目视两页 PPT 内容 + 字幕条正确。断点续跑在临时目录验证：无 plan.json 全部重合成、部分 plan 只补缺页、改稿只重合成该页、`--force` 全部重合成、段乱序 plan 仍按 slide 序。
 - ⚠️ 现有 `build/script.json` 在段间衔接硬门下 review 不通过（slide 2 段首无承接词），需修订稿子或重跑样例。
-- ⚠️ 本机 ffmpeg 编译时未带 freetype/fontconfig（无 `drawtext` 滤镜），`bun run qa` 的拼图 `build/qa-contact-sheet.jpg` 生成失败（ffmpeg exit 8）；报告与抽帧不受影响。属既有环境问题，非代码缺陷。
+- 拼图（2026-12-11 修）：原先用 `drawtext` 画页码标签，本机 ffmpeg 编译时未带 freetype/fontconfig，拼图必失败（exit 8）。现改为 `src/qa/contact-sheet.ts` 用 `drawbox` 画 7 段数码页码，实测 `bun run qa` 客观检查 PASS、拼图 1920×270 正常出图。
 - 审稿落盘（`build/review-notes.json`）：单测覆盖纯函数，CLI 行为已在 `build/` 副本上冒烟（无文件放行 / major 阻断 / nit 告警且硬门失败时也打印 / 坏 severity 与坏 JSON 都进编号清单）。**没有代码写这个文件**——由 agent 按 SKILL.md 手写。
 - 单 Composition 迁移（见 `docs/adr/0001-single-composition-render.md`）：旧逐段路径（`output/segment-N.mp4`、`segments.txt`、ffmpeg concat）已干净切除；盘上已有的旧文件不会自动清理。render 从不回写 `script.json`。
 - 本机环境特有约定（见 README"已知环境注意事项"）：`--rspack` 必开、无 remotion.config.ts、`--browser-executable` 指向系统 Chrome。

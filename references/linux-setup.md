@@ -82,6 +82,9 @@ soffice(LibreOffice 24.8)、ffmpeg(7.0.2) 本机已有。
      join 的单个字符串会被当**一个**畸形 argv；且 hstack 补位不能复用同一标签
      （一个 filter label 不能被消费两次），要 `color=c=black` 生成独立补位帧。写单图加 `-update 1`。
    - 黑屏检测：`ffprobe -f lavfi -i movie=<jpg>,signalstats` 取 `YAVG<12`。
+   - **2026-12-11 修正**：页码标签原用 `drawtext`，本机 ffmpeg（homebrew 9.1 bottle）编译时
+     没有 freetype/fontconfig，整张拼图必失败。滤镜图抽到 `src/qa/contact-sheet.ts`，标签改用
+     `drawbox` 画 7 段数码；单行拼图不能走 `vstack`（至少要 2 个输入），改 `null` 直通。
 
 9. **音色按 deck 底色 + 字幕修 bug（2026-11-13）**：
    `voice.ts` 用 ffmpeg `scale=1:1` 采样封面/章节页平均 RGB，冷色深调（b>r+20 且均值<150）
