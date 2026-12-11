@@ -188,7 +188,7 @@ qa 读 `build/plan.json` + `build/script.json` + `build/outline.json` + `output/
 
 ## References
 
-- `references/qa-and-voice.md` — 双层 QA（文字稿/成片）、edge-tts 多音字与断句边界、按 deck 底色选音色、>9 页页图 / WSS 重试 / 字幕 / Remotion 拼图踩坑。
+- `references/qa-and-voice.md` — 双层 QA（文字稿/成片）、edge-tts 多音字与断句边界、按 deck 底色选音色、>9 页页图 / WSS 重试 / 字幕 / ffmpeg 拼图踩坑。
 - `references/linux-setup.md` — Linux 前置与本机适配备忘。
 
 ## 交付与验收（robinji 偏好）

@@ -31,7 +31,7 @@ bun run qa
 
 环境开关：`PPT2VID_SUBTITLES=0`（不烧字幕）、`PPT2VID_VOICE`（覆盖音色）、`PPT2VID_TAIL_PAD`（页间停顿秒数，默认 0.4）、`REMOTION_BROWSER`（Chrome 路径）。
 
-技能入口：`SKILL.md`（仓库根目录为当前版；`.claude/skills/ppt-to-presentation/SKILL.md` 是注册副本，尚未同步）
+技能入口：`SKILL.md`（仓库根目录为当前版；`.claude/skills/ppt-to-presentation/` 是注册副本，含 `SKILL.md` 与 `references/` 下两份参考，2026-12-11 起与根目录逐字一致）。**改根目录版后要同步副本**，否则技能实际运行时读的是旧版。
 
 ## 已知环境注意事项
 
@@ -41,13 +41,13 @@ bun run qa
 - `--props=build/plan.json`：plan 文件的**整个 JSON 对象**就是 Remotion 的 input props（CLI 对存在的文件按 JSON 读，不是 `{plan: …}`）。
 - 传给 `bunx remotion` 的 flags 在 ``Bun.$`…` `` 里必须是**字符串数组**；`.join(" ")` 的字符串会作为一个 argv 整体传过去，flag 全部失效且不报错。
 - 渲染入口是 `src/render/remotion/index.ts`（调用 `registerRoot`），不是 `Root.tsx`。
-- 本机 ffmpeg 未带 `drawtext` 滤镜（编译时缺 freetype/fontconfig），`bun run qa` 的拼图 `build/qa-contact-sheet.jpg` 会生成失败；报告与抽帧不受影响。
+- 本机 ffmpeg 未带 `drawtext` 滤镜（编译时缺 freetype/fontconfig）。拼图已不依赖它：页码标签改用 `drawbox` 画 7 段数码（`src/qa/contact-sheet.ts`），任何 ffmpeg 都能出图。
 - Bun `.quiet()` 的 stdout 在部分版本返回 Buffer 而非 string，`tts.ts` 已做双形态兼容。
 
 ## 测试
 
 ```bash
-bun test   # 114 用例 11 套，明细见 AGENTS.md「Testing & QA」
+bun test   # 124 用例 12 套，明细见 AGENTS.md「Testing & QA」
 ```
 
 ## 结构
